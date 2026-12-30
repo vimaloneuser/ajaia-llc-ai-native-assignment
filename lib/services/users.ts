@@ -1,6 +1,7 @@
-import { ObjectId } from "mongodb";
+import { Types } from "mongoose";
 
-import { getUsersCollection } from "@/lib/mongodb";
+import { connectDb } from "@/lib/db";
+import { UserModel } from "@/models/user";
 import type { UserDocument } from "@/types/models";
 
 export type PublicUser = {
@@ -11,24 +12,26 @@ export type PublicUser = {
 
 function toPublicUser(user: UserDocument): PublicUser {
   return {
-    id: user._id.toHexString(),
+    id: String(user._id),
     email: user.email,
     displayName: user.displayName,
   };
 }
 
 export async function findUserByEmail(email: string) {
-  const users = await getUsersCollection();
-  return users.findOne({ email: email.toLowerCase() });
+  await connectDb();
+  return UserModel.findOne({ email: email.toLowerCase() })
+    .select("+passwordHash")
+    .lean<UserDocument>();
 }
 
 export async function findUserById(id: string) {
-  if (!ObjectId.isValid(id)) {
+  if (!Types.ObjectId.isValid(id)) {
     return null;
   }
 
-  const users = await getUsersCollection();
-  return users.findOne({ _id: new ObjectId(id) });
+  await connectDb();
+  return UserModel.findById(new Types.ObjectId(id)).lean<UserDocument>();
 }
 
 export async function getPublicUserById(id: string) {
@@ -41,20 +44,16 @@ export async function createUser(input: {
   passwordHash: string;
   displayName: string;
 }) {
-  const users = await getUsersCollection();
-  const now = new Date();
-  const id = new ObjectId();
-  await users.insertOne({
-    _id: id,
+  await connectDb();
+  const user = await UserModel.create({
     email: input.email.toLowerCase(),
     passwordHash: input.passwordHash,
     displayName: input.displayName,
-    createdAt: now,
   });
 
   return {
-    id: id.toHexString(),
-    email: input.email.toLowerCase(),
-    displayName: input.displayName,
+    id: String(user._id),
+    email: user.email,
+    displayName: user.displayName,
   };
 }

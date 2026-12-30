@@ -1,5 +1,6 @@
-import { ObjectId } from "mongodb";
+import { Types } from "mongoose";
 
+import { connectDb, isDuplicateKeyError } from "@/lib/db";
 import {
   canDeleteDocument,
   canEditDocumentContent,
@@ -7,11 +8,9 @@ import {
   canRenameDocument,
   canShareDocument,
 } from "@/lib/permissions";
-import {
-  getDocumentSharesCollection,
-  getDocumentsCollection,
-} from "@/lib/mongodb";
 import { findUserByEmail, getPublicUserById } from "@/lib/services/users";
+import { DocumentModel } from "@/models/document";
+import { DocumentShareModel } from "@/models/document-share";
 import {
   EMPTY_DOCUMENT_CONTENT,
   type CollabDocument,
@@ -44,11 +43,11 @@ export type DocumentDetail = DocumentSummary & {
 };
 
 function toObjectId(id: string) {
-  if (!ObjectId.isValid(id)) {
+  if (!Types.ObjectId.isValid(id)) {
     throw new DocumentError("Document not found.", 404);
   }
 
-  return new ObjectId(id);
+  return new Types.ObjectId(id);
 }
 
 function serializeSummary(
@@ -56,9 +55,9 @@ function serializeSummary(
   role: DocumentRole,
 ): DocumentSummary {
   return {
-    id: document._id.toHexString(),
+    id: String(document._id),
     title: document.title,
-    ownerId: document.ownerId.toHexString(),
+    ownerId: String(document.ownerId),
     role,
     updatedAt: document.updatedAt.toISOString(),
     createdAt: document.createdAt.toISOString(),
@@ -69,22 +68,24 @@ export async function getDocumentRole(
   userId: string,
   document: CollabDocument,
 ): Promise<DocumentRole | null> {
-  if (document.ownerId.toHexString() === userId) {
+  if (String(document.ownerId) === userId) {
     return "owner";
   }
 
-  const shares = await getDocumentSharesCollection();
-  const share = await shares.findOne({
+  await connectDb();
+  const share = await DocumentShareModel.findOne({
     documentId: document._id,
     userId: toObjectId(userId),
-  });
+  }).lean();
 
   return share ? "editor" : null;
 }
 
 async function getDocumentOrThrow(documentId: string) {
-  const documents = await getDocumentsCollection();
-  const document = await documents.findOne({ _id: toObjectId(documentId) });
+  await connectDb();
+  const document = await DocumentModel.findById(
+    toObjectId(documentId),
+  ).lean<CollabDocument>();
 
   if (!document) {
     throw new DocumentError("Document not found.", 404);
@@ -108,29 +109,28 @@ export async function listDocuments(
   userId: string,
   view: "mine" | "shared",
 ): Promise<DocumentSummary[]> {
-  const documents = await getDocumentsCollection();
+  await connectDb();
 
   if (view === "mine") {
-    const owned = await documents
-      .find({ ownerId: toObjectId(userId) })
+    const owned = await DocumentModel.find({ ownerId: toObjectId(userId) })
       .sort({ updatedAt: -1 })
-      .toArray();
+      .lean<CollabDocument[]>();
 
     return owned.map((document) => serializeSummary(document, "owner"));
   }
 
-  const shares = await getDocumentSharesCollection();
-  const shared = await shares.find({ userId: toObjectId(userId) }).toArray();
+  const shared = await DocumentShareModel.find({
+    userId: toObjectId(userId),
+  }).lean();
   const ids = shared.map((share) => share.documentId);
 
   if (!ids.length) {
     return [];
   }
 
-  const sharedDocuments = await documents
-    .find({ _id: { $in: ids } })
+  const sharedDocuments = await DocumentModel.find({ _id: { $in: ids } })
     .sort({ updatedAt: -1 })
-    .toArray();
+    .lean<CollabDocument[]>();
 
   return sharedDocuments.map((document) => serializeSummary(document, "editor"));
 }
@@ -139,21 +139,17 @@ export async function createDocument(
   userId: string,
   input?: { title?: string; content?: Json },
 ) {
-  const documents = await getDocumentsCollection();
-  const now = new Date();
-  const document: CollabDocument = {
-    _id: new ObjectId(),
+  await connectDb();
+  const document = await DocumentModel.create({
     ownerId: toObjectId(userId),
     title: input?.title?.trim() || "Untitled document",
     content: input?.content ?? EMPTY_DOCUMENT_CONTENT,
-    createdAt: now,
-    updatedAt: now,
-  };
+  });
+  const record = document.toObject() as CollabDocument;
 
-  await documents.insertOne(document);
   return {
-    ...serializeSummary(document, "owner"),
-    content: document.content,
+    ...serializeSummary(record, "owner"),
+    content: record.content,
   } satisfies DocumentDetail;
 }
 
@@ -197,7 +193,6 @@ export async function updateDocument(
     );
   }
 
-  const documents = await getDocumentsCollection();
   const now = new Date();
   const updatedAt =
     now.getTime() <= document.updatedAt.getTime()
@@ -206,7 +201,7 @@ export async function updateDocument(
   const nextTitle = input.title ?? document.title;
   const nextContent = input.content ?? document.content;
 
-  await documents.updateOne(
+  await DocumentModel.updateOne(
     { _id: document._id },
     {
       $set: {
@@ -215,6 +210,7 @@ export async function updateDocument(
         updatedAt,
       },
     },
+    { timestamps: false },
   );
 
   return {
@@ -230,11 +226,10 @@ export async function deleteDocument(userId: string, documentId: string) {
     throw new DocumentError("Only the owner can delete this document.", 403);
   }
 
-  const documents = await getDocumentsCollection();
-  const shares = await getDocumentSharesCollection();
+  await connectDb();
   await Promise.all([
-    documents.deleteOne({ _id: document._id }),
-    shares.deleteMany({ documentId: document._id }),
+    DocumentModel.deleteOne({ _id: document._id }),
+    DocumentShareModel.deleteMany({ documentId: document._id }),
   ]);
 }
 
@@ -245,14 +240,16 @@ export async function listShares(userId: string, documentId: string) {
     throw new DocumentError("Only the owner can manage sharing.", 403);
   }
 
-  const shares = await getDocumentSharesCollection();
-  const records = await shares.find({ documentId: document._id }).toArray();
+  await connectDb();
+  const records = await DocumentShareModel.find({
+    documentId: document._id,
+  }).lean();
 
   return Promise.all(
     records.map(async (share) => {
-      const user = await getPublicUserById(share.userId.toHexString());
+      const user = await getPublicUserById(String(share.userId));
       return {
-        userId: share.userId.toHexString(),
+        userId: String(share.userId),
         email: user?.email ?? "",
         displayName: user?.displayName ?? "Unknown user",
         createdAt: share.createdAt.toISOString(),
@@ -277,33 +274,26 @@ export async function shareDocument(
     throw new DocumentError("No registered user found with that email.", 404);
   }
 
-  if (recipient._id.toHexString() === userId) {
+  if (String(recipient._id) === userId) {
     throw new DocumentError("You cannot share a document with yourself.", 400);
   }
 
-  const shares = await getDocumentSharesCollection();
+  await connectDb();
 
   try {
-    await shares.insertOne({
-      _id: new ObjectId(),
+    await DocumentShareModel.create({
       documentId: document._id,
       userId: recipient._id,
-      createdAt: new Date(),
     });
   } catch (error) {
-    if (
-      typeof error === "object" &&
-      error !== null &&
-      "code" in error &&
-      error.code === 11000
-    ) {
+    if (isDuplicateKeyError(error)) {
       throw new DocumentError("This document is already shared with that user.", 409);
     }
     throw error;
   }
 
   return {
-    userId: recipient._id.toHexString(),
+    userId: String(recipient._id),
     email: recipient.email,
     displayName: recipient.displayName,
   };
@@ -320,8 +310,8 @@ export async function unshareDocument(
     throw new DocumentError("Only the owner can manage sharing.", 403);
   }
 
-  const shares = await getDocumentSharesCollection();
-  const result = await shares.deleteOne({
+  await connectDb();
+  const result = await DocumentShareModel.deleteOne({
     documentId: document._id,
     userId: toObjectId(sharedUserId),
   });

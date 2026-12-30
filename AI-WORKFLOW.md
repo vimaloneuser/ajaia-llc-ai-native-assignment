@@ -35,7 +35,7 @@ The original assignment asked for Supabase PostgreSQL, Supabase Auth, JSONB, and
 
 Current database decisions:
 
-- Use MongoDB through the official `mongodb` driver.
+- Use MongoDB through Mongoose models and schemas.
 - Store users, documents, and document shares in collections: `users`, `documents`, `document_shares`.
 - Store Tiptap content as a nested document object rather than PostgreSQL JSONB.
 - Enforce access in application services. MongoDB does not use Supabase RLS.
@@ -81,6 +81,7 @@ Current database decisions:
 - `vercel.json` selects the Next.js framework.
 - README documents local setup, demo accounts, and Vercel environment variables.
 - `ARCHITECTURE.md` records request flow, data model, auth, permissions, autosave, sharing, and import.
+- After a later request, persistence moved from the native MongoDB driver to Mongoose schemas. Next.js route handlers stayed in place.
 
 ## AI contributions
 
@@ -132,6 +133,16 @@ Phases 2–5 checks, run on 30 Dec 2026 after the MongoDB implementation:
 - Browser: unknown document ID showed Document unavailable
 - Browser at a 390px-wide viewport: dashboard used a navigation sheet; the editor toolbar remained usable
 - After the not-found button warning, `nativeButton={false}` was set on the Back to documents link. Lint, typecheck, tests, and build were re-run and passed. The Next.js issue badge was gone on reload.
+
+Mongoose schema checks, run on 30 Dec 2026:
+
+- `npm run lint` — passed
+- `npm run typecheck` — passed
+- `npm test` — 5 files, 17 tests, all passed
+- `npm run seed:demo` — refreshed Alice and Bob through the User model
+- `npm run build` — passed
+- Unauthenticated `GET /api/documents` returned 401
+- Alice login, `/api/auth/me`, document list, document open, and document create succeeded against MongoDB through Mongoose
 
 Not verified:
 

@@ -40,13 +40,17 @@ export async function signInWithPassword(input: LoginInput) {
     throw new AuthError("Invalid email or password.", 401);
   }
 
+  if (!user.passwordHash) {
+    throw new AuthError("Invalid email or password.", 401);
+  }
+
   const passwordMatches = await compare(input.password, user.passwordHash);
   if (!passwordMatches) {
     throw new AuthError("Invalid email or password.", 401);
   }
 
   const publicUser = {
-    id: user._id.toHexString(),
+    id: String(user._id),
     email: user.email,
     displayName: user.displayName,
   };

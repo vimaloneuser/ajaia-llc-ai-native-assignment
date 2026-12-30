@@ -1,4 +1,6 @@
-import type { ObjectId } from "mongodb";
+import type { Types } from "mongoose";
+
+export type ObjectId = Types.ObjectId;
 
 export type Json =
   | string
@@ -11,16 +13,16 @@ export type Json =
 export type DocumentRole = "owner" | "editor";
 
 export type UserDocument = {
-  _id: ObjectId;
+  _id: Types.ObjectId;
   email: string;
-  passwordHash: string;
+  passwordHash?: string;
   displayName: string;
   createdAt: Date;
 };
 
 export type CollabDocument = {
-  _id: ObjectId;
-  ownerId: ObjectId;
+  _id: Types.ObjectId;
+  ownerId: Types.ObjectId;
   title: string;
   content: Json;
   createdAt: Date;
@@ -28,9 +30,9 @@ export type CollabDocument = {
 };
 
 export type DocumentShare = {
-  _id: ObjectId;
-  documentId: ObjectId;
-  userId: ObjectId;
+  _id: Types.ObjectId;
+  documentId: Types.ObjectId;
+  userId: Types.ObjectId;
   createdAt: Date;
 };
 

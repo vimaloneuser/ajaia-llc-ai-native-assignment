@@ -1,8 +1,9 @@
 import { hash } from "bcryptjs";
 import { config } from "dotenv";
-import { MongoClient } from "mongodb";
+import mongoose from "mongoose";
 
 import { DEMO_ACCOUNTS } from "../lib/demo-accounts";
+import { UserModel } from "../models/user";
 
 config({ path: ".env.local" });
 config();
@@ -16,16 +17,14 @@ if (!mongoUri) {
 const mongoUriValue: string = mongoUri;
 
 async function main() {
-  const client = new MongoClient(mongoUriValue);
-  await client.connect();
+  await mongoose.connect(mongoUriValue);
 
   try {
-    const users = client.db().collection("users");
-    await users.createIndex({ email: 1 }, { unique: true });
+    await UserModel.syncIndexes();
 
     for (const account of DEMO_ACCOUNTS) {
       const passwordHash = await hash(account.password, 12);
-      await users.updateOne(
+      await UserModel.updateOne(
         { email: account.email },
         {
           $set: {
@@ -43,7 +42,7 @@ async function main() {
       console.log(`Seeded ${account.email}`);
     }
   } finally {
-    await client.close();
+    await mongoose.disconnect();
   }
 }
 

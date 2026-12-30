@@ -1,6 +1,6 @@
 # CollabDocs architecture
 
-CollabDocs is a Next.js App Router app. The browser talks to API route handlers. Those handlers call reusable services. Services read and write MongoDB. Permissions are enforced on the server.
+CollabDocs is a Next.js App Router app. The browser talks to API route handlers. Those handlers call reusable services. Services read and write MongoDB through Mongoose models. Permissions are enforced on the server.
 
 The original assignment named Supabase PostgreSQL and RLS. This project uses MongoDB because that database was requested after Phase 1.
 
@@ -12,7 +12,8 @@ Browser UI
     -> Zod validation
       -> auth/session helpers
         -> document, user, and auth services
-          -> MongoDB collections
+          -> Mongoose models
+            -> MongoDB collections
 ```
 
 `proxy.ts` checks the session cookie before pages and API routes run. Unauthenticated page requests redirect to `/login`. Unauthenticated API requests return 401.
@@ -34,6 +35,7 @@ Secrets stay on the server:
 | Permissions | `lib/permissions.ts` | Owner vs editor capabilities |
 | Import | `lib/import/` | File type/size checks and Tiptap conversion |
 | UI | `components/` | Dashboard, sidebar, editor, toolbar, share dialog |
+| Models | `models/` | Mongoose schemas for users, documents, and shares |
 | Data | MongoDB | `users`, `documents`, `document_shares` |
 
 Route handlers stay thin. Document rules live in `lib/services/documents.ts`.
@@ -53,28 +55,32 @@ Signup remains available so a document can be shared with another registered ema
 
 ## Data model
 
-### `users`
+Mongoose schemas live in `models/`. Collection names stay `users`, `documents`, and `document_shares` so existing data remains readable.
+
+### `users` (`User`)
 
 - `_id`
-- `email` (unique)
-- `passwordHash`
-- `displayName`
+- `email` — required, unique, lowercase, trimmed
+- `passwordHash` — required, excluded from default queries
+- `displayName` — required, 2 to 80 characters
 - `createdAt`
 
-### `documents`
+### `documents` (`Document`)
 
 - `_id`
-- `ownerId`
-- `title`
-- `content` — Tiptap JSON stored as a nested object
+- `ownerId` — required ObjectId ref to `User`
+- `title` — required, 1 to 200 characters
+- `content` — required Tiptap JSON object whose `type` is `doc`
 - `createdAt`
 - `updatedAt`
 
-### `document_shares`
+Index: `{ ownerId: 1, updatedAt: -1 }`
+
+### `document_shares` (`DocumentShare`)
 
 - `_id`
-- `documentId`
-- `userId`
+- `documentId` — required ObjectId ref to `Document`
+- `userId` — required ObjectId ref to `User`
 - `createdAt`
 
 A unique index on `{ documentId, userId }` prevents duplicate shares.

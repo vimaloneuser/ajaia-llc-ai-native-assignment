@@ -1,82 +1,143 @@
-import { ObjectId } from "mongodb";
+import { Types } from "mongoose";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const documents = new Map<string, Record<string, unknown>>();
-const shares: Array<Record<string, unknown>> = [];
-const users = new Map<string, { _id: ObjectId; email: string; displayName: string }>();
+type StoredDocument = {
+  _id: Types.ObjectId;
+  ownerId: Types.ObjectId;
+  title: string;
+  content: unknown;
+  createdAt: Date;
+  updatedAt: Date;
+};
 
-vi.mock("@/lib/mongodb", () => ({
-  getDocumentsCollection: async () => ({
-    findOne: async (query: { _id: ObjectId }) =>
-      documents.get(query._id.toHexString()) ?? null,
-    find: (query: { ownerId?: ObjectId; _id?: { $in: ObjectId[] } }) => ({
+type StoredShare = {
+  _id: Types.ObjectId;
+  documentId: Types.ObjectId;
+  userId: Types.ObjectId;
+  createdAt: Date;
+};
+
+const documents = new Map<string, StoredDocument>();
+const shares: StoredShare[] = [];
+const users = new Map<
+  string,
+  { _id: Types.ObjectId; email: string; displayName: string }
+>();
+
+vi.mock("@/lib/db", () => ({
+  connectDb: async () => undefined,
+  isDuplicateKeyError: (error: unknown) =>
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === 11000,
+}));
+
+vi.mock("@/models/document", () => ({
+  DocumentModel: {
+    findById: (id: Types.ObjectId) => ({
+      lean: async () => documents.get(id.toHexString()) ?? null,
+    }),
+    find: (query: { ownerId?: Types.ObjectId; _id?: { $in: Types.ObjectId[] } }) => ({
       sort: () => ({
-        toArray: async () =>
-          [...documents.values()].filter((document) => {
-            if (query.ownerId) {
-              return (
-                (document.ownerId as ObjectId).toHexString() ===
-                query.ownerId.toHexString()
-              );
-            }
-            const ids = query._id?.$in.map((id) => id.toHexString()) ?? [];
-            return ids.includes((document._id as ObjectId).toHexString());
-          }),
+        lean: async () =>
+          [...documents.values()]
+            .filter((document) => {
+              if (query.ownerId) {
+                return document.ownerId.equals(query.ownerId);
+              }
+              const ids = query._id?.$in.map((id) => id.toHexString()) ?? [];
+              return ids.includes(document._id.toHexString());
+            })
+            .sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime()),
       }),
     }),
-    insertOne: async (document: { _id: ObjectId }) => {
+    create: async (input: {
+      ownerId: Types.ObjectId;
+      title: string;
+      content: unknown;
+    }) => {
+      const now = new Date();
+      const document: StoredDocument = {
+        _id: new Types.ObjectId(),
+        ownerId: input.ownerId,
+        title: input.title,
+        content: input.content,
+        createdAt: now,
+        updatedAt: now,
+      };
       documents.set(document._id.toHexString(), document);
+      return {
+        ...document,
+        toObject: () => document,
+      };
     },
     updateOne: async (
-      query: { _id: ObjectId },
-      update: { $set: Record<string, unknown> },
+      query: { _id: Types.ObjectId },
+      update: { $set: Partial<StoredDocument> },
     ) => {
       const current = documents.get(query._id.toHexString());
       if (current) {
         documents.set(query._id.toHexString(), { ...current, ...update.$set });
       }
     },
-    deleteOne: async (query: { _id: ObjectId }) => {
+    deleteOne: async (query: { _id: Types.ObjectId }) => {
       documents.delete(query._id.toHexString());
     },
-  }),
-  getDocumentSharesCollection: async () => ({
-    findOne: async (query: { documentId: ObjectId; userId: ObjectId }) =>
-      shares.find(
-        (share) =>
-          (share.documentId as ObjectId).equals(query.documentId) &&
-          (share.userId as ObjectId).equals(query.userId),
-      ) ?? null,
-    find: (query: { documentId?: ObjectId; userId?: ObjectId }) => ({
-      toArray: async () =>
+  },
+}));
+
+vi.mock("@/models/document-share", () => ({
+  DocumentShareModel: {
+    findOne: (query: { documentId: Types.ObjectId; userId: Types.ObjectId }) => ({
+      lean: async () =>
+        shares.find(
+          (share) =>
+            share.documentId.equals(query.documentId) &&
+            share.userId.equals(query.userId),
+        ) ?? null,
+    }),
+    find: (query: { documentId?: Types.ObjectId; userId?: Types.ObjectId }) => ({
+      lean: async () =>
         shares.filter((share) => {
           if (query.documentId) {
-            return (share.documentId as ObjectId).equals(query.documentId);
+            return share.documentId.equals(query.documentId);
           }
           if (query.userId) {
-            return (share.userId as ObjectId).equals(query.userId);
+            return share.userId.equals(query.userId);
           }
           return true;
         }),
     }),
-    insertOne: async (share: Record<string, unknown>) => {
+    create: async (input: {
+      documentId: Types.ObjectId;
+      userId: Types.ObjectId;
+    }) => {
       const duplicate = shares.some(
-        (existing) =>
-          (existing.documentId as ObjectId).equals(share.documentId as ObjectId) &&
-          (existing.userId as ObjectId).equals(share.userId as ObjectId),
+        (share) =>
+          share.documentId.equals(input.documentId) &&
+          share.userId.equals(input.userId),
       );
       if (duplicate) {
         const error = new Error("duplicate") as Error & { code: number };
         error.code = 11000;
         throw error;
       }
-      shares.push(share);
+      shares.push({
+        _id: new Types.ObjectId(),
+        documentId: input.documentId,
+        userId: input.userId,
+        createdAt: new Date(),
+      });
     },
-    deleteOne: async (query: { documentId: ObjectId; userId: ObjectId }) => {
+    deleteOne: async (query: {
+      documentId: Types.ObjectId;
+      userId: Types.ObjectId;
+    }) => {
       const index = shares.findIndex(
         (share) =>
-          (share.documentId as ObjectId).equals(query.documentId) &&
-          (share.userId as ObjectId).equals(query.userId),
+          share.documentId.equals(query.documentId) &&
+          share.userId.equals(query.userId),
       );
       if (index === -1) {
         return { deletedCount: 0 };
@@ -84,14 +145,14 @@ vi.mock("@/lib/mongodb", () => ({
       shares.splice(index, 1);
       return { deletedCount: 1 };
     },
-    deleteMany: async (query: { documentId: ObjectId }) => {
+    deleteMany: async (query: { documentId: Types.ObjectId }) => {
       for (let index = shares.length - 1; index >= 0; index -= 1) {
-        if ((shares[index].documentId as ObjectId).equals(query.documentId)) {
+        if (shares[index].documentId.equals(query.documentId)) {
           shares.splice(index, 1);
         }
       }
     },
-  }),
+  },
 }));
 
 vi.mock("@/lib/services/users", () => ({
@@ -105,9 +166,9 @@ vi.mock("@/lib/services/users", () => ({
   },
 }));
 
-const ownerId = new ObjectId();
-const editorId = new ObjectId();
-const strangerId = new ObjectId();
+const ownerId = new Types.ObjectId();
+const editorId = new Types.ObjectId();
+const strangerId = new Types.ObjectId();
 
 describe("document authorization", () => {
   beforeEach(() => {

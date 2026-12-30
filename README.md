@@ -5,7 +5,7 @@ Lightweight collaborative document editor.
 ## Stack
 
 - Next.js App Router, TypeScript, Tailwind CSS, shadcn/ui, Tiptap
-- MongoDB
+- MongoDB with Mongoose schemas
 - Zod, Vitest, Vercel
 
 The original assignment named Supabase PostgreSQL and RLS. This project uses MongoDB because that database was requested after Phase 1. Access rules are enforced in server-side document services.
